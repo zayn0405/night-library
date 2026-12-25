@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>深夜圖書館：索書號保險箱</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: rgba(15, 23, 42, 0.86);
+      --surface-soft: rgba(30, 41, 59, 0.72);
+      --border: rgba(148, 163, 184, 0.28);
+      --gold: #f59e0b;
+      --gold-soft: #fde68a;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --ok: #34d399;
+      --err: #fb7185;
+      --tx: 50vw;
+      --ty: 45vh;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 20% 20%, rgba(245, 158, 11, 0.12), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.10), transparent 45%),
+        linear-gradient(160deg, #050811 0%, #0b1222 50%, #060913 100%);
+      overflow-x: hidden;
+    }
+
+    /* 雙層擬真暖光束手電筒 */
+    #flashlightOverlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 30;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      background:
+        radial-gradient(circle 160px at var(--tx) var(--ty), rgba(254, 243, 199, 0.16), rgba(245, 158, 11, 0.06) 50%, transparent 72%),
+        radial-gradient(circle 280px at var(--tx) var(--ty), transparent 0%, rgba(2, 6, 23, 0.35) 55%, rgba(2, 6, 23, 0.84) 100%);
+    }
+    body.torch-on #flashlightOverlay { opacity: 1; }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 16px;
+      background: rgba(5, 8, 17, 0.78);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; color: var(--gold-soft); font-size: 0.98rem; letter-spacing: 0.04em; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+    .pill {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.75);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .pill:hover:not(:disabled) { border-color: var(--gold); color: var(--gold-soft); }
+    .pill:disabled { opacity: 0.5; cursor: not-allowed; }
+    .pill.gold { border-color: rgba(245, 158, 11, 0.55); color: var(--gold-soft); }
+
+    main {
+      position: relative;
+      z-index: 20;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+
+    .screen { display: none; }
+    .screen.active { display: block; animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(8px);
+    }
+
+    .btn-gold {
+      appearance: none;
+      border: none;
+      background: linear-gradient(135deg, #fbbf24, #d97706);
+      color: #0b1120;
+      font-weight: 700;
+      padding: 11px 22px;
+      border-radius: 12px;
+      cursor: pointer;
+      font-size: 0.96rem;
+      box-shadow: 0 8px 20px rgba(245, 158, 11, 0.28);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .btn-gold:hover { transform: translateY(-1px); filter: brightness(1.06); }
+
+    .btn-ghost {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.6);
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 12px;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    .btn-ghost:hover { border-color: var(--gold-soft); }
+
+    .clue-paper {
+      background: linear-gradient(180deg, rgba(254, 243, 199, 0.12), rgba(217, 119, 6, 0.06));
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      border-radius: 14px;
+      padding: 16px;
+      margin: 14px 0;
+      line-height: 1.7;
+    }
+
+    .dial-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin: 18px 0;
+    }
+    @media (max-width: 640px) {
+      .dial-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    .dial-box {
+      background: #0b1220;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 12px;
+      padding: 10px 6px;
+      text-align: center;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .dial-box.active { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25); }
+    .dial-label { font-size: 0.72rem; color: var(--muted); margin-bottom: 6px; }
+    .dial-btn {
+      width: 100%;
+      border: none;
+      background: rgba(51, 65, 85, 0.65);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 4px 0;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .dial-btn:hover { background: rgba(245, 158, 11, 0.35); }
+    .dial-val {
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--gold-soft);
+      padding: 8px 2px;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .feedback {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+    .feedback.ok { border-color: rgba(52, 211, 153, 0.6); color: #a7f3d0; }
+    .feedback.err { border-color: rgba(251, 113, 133, 0.6); color: #fecdd3; }
+
+    .bookmark-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .bm-chip {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: var(--gold-soft);
+    }
+
+    .shelf-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin: 20px 0;
+    }
+    .shelf-book {
+      width: 126px;
+      min-height: 170px;
+      border-radius: 10px;
+      padding: 14px 10px;
+      background: linear-gradient(180deg, #1e293b, #0f172a);
+      border: 2px solid rgba(148, 163, 184, 0.35);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+      user-select: none;
+    }
+    .shelf-book.selected {
+      transform: translateY(-10px) scale(1.03);
+      border-color: var(--gold);
+      box-shadow: 0 12px 28px rgba(245, 158, 11, 0.28);
+    }
+    .call-tag {
+      background: #fef3c7;
+      color: #111827;
+      font-weight: 700;
+      font-size: 0.78rem;
+      padding: 6px 8px;
+      border-radius: 6px;
+      width: 100%;
+    }
+
+    .alarm-flash { animation: alarmFlash 0.45s ease; }
+    @keyframes alarmFlash {
+      0%, 100% { box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
+      50% { box-shadow: 0 0 36px rgba(251, 113, 133, 0.65); border-color: #fb7185; }
+    }
+
+    /* Modal 視窗預設隱藏，避免像純文字全部攤開 */
+    .modal {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(2, 6, 23, 0.76);
+      backdrop-filter: blur(6px);
+    }
+    .modal.open { display: flex; }
+    .modal-box {
+      width: 100%;
+      max-width: 560px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    .book-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+    .book-tab.active { background: rgba(245, 158, 11, 0.25); border-color: var(--gold); color: var(--gold-soft); }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body class="torch-on">
+  <div id="flashlightOverlay"></div>
+
+  <header>
+    <div class="brand">🕯 深夜圖書館：索書號保險箱</div>
+    <div class="toolbar">
+      <span class="pill gold" id="hudStage">首頁</span>
+      <span class="pill" id="hudTimer">⏱ 05:00</span>
+      <button class="pill" id="pauseBtn">⏸ 暫停</button>
+      <button class="pill" id="homeBtn">🏠 首頁</button>
+      <button class="pill" id="torchBtn">🔦 手電筒：開</button>
+      <button class="pill" id="soundBtn">🔊 音效：開</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 首頁 -->
+    <section id="homeScreen" class="screen active">
+      <div class="card" style="text-align:center;">
+        <div style="font-size:2.4rem; margin-bottom:6px;">🔐📚</div>
+        <h1 style="margin:0; font-size:1.75rem; color:var(--gold-soft);">深夜圖書館：索書號保險箱</h1>
+        <p style="color:var(--muted); max-width:560px; margin:12px auto 22px; line-height:1.7;">
+          午夜閉館後，前任館長留下了散落的索書號謎題。<br />
+          支援 <strong>無盡輪班（Shift 1, 2, 3…）</strong>、<strong>不重複隨機題庫</strong> 與 <strong>本機自訂書目案件庫</strong>！
+        </p>
+        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px;">
+          <button class="btn-gold" id="startApprentice">🕯 學徒模式（5 分鐘｜可看小抄）</button>
+          <button class="btn-ghost" id="startDirector">🗝 館長模式（3 分鐘｜無小抄）</button>
+        </div>
+        <div id="badgeList" style="margin-top:20px; display:flex; flex-wrap:wrap; justify-content:center; gap:7px;"></div>
+        <div style="margin-top:16px; display:flex; flex-wrap:wrap; justify-content:center; gap:8px;">
+          <button class="pill" id="openCustomBtn">➕ 自訂書目題庫</button>
+          <button class="pill" id="openCopierBtn">🖨 影印機彩蛋（合理使用）</button>
+          <button class="pill" id="openCcBtn">⚖ 創用 CC 授權</button>
+          <button class="pill" id="openInfoBtn">ℹ 關於 v6.0 典藏版</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 遊戲主舞台（第 1～3 關） -->
+    <section id="gameScreen" class="screen">
+      <div class="card" id="safePanel">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <span class="pill" id="zoneLabel">📍 主題書展區</span>
+            <span style="margin-left:8px; font-weight:700; color:var(--gold-soft);" id="stageTitle">關卡標題</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="pill" id="openBookBtn">📖 翻開舊書</button>
+            <button class="pill" id="cheatBtn">📖 小抄</button>
+          </div>
+        </div>
+
+        <div class="clue-paper" id="stageClue"></div>
+
+        <!-- 直覺預測 -->
+        <div id="predictBox" class="feedback" style="margin-top:10px;">
+          <div id="predictQ" style="margin-bottom:8px; font-weight:600; color:var(--gold-soft);"></div>
+          <div id="predictOpts" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+          <div id="predictMsg" style="margin-top:8px; font-size:0.86rem;"></div>
+        </div>
+
+        <!-- 第 2 關：線上預約 -->
+        <div id="reserveBox" class="feedback" style="display:none;">
+          <div style="font-weight:600; color:var(--gold-soft); margin-bottom:6px;">📲 目標書「借閱中」：請依序完成線上預約三步驟</div>
+          <div id="reserveSteps" style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button class="pill" id="res1">1. 點擊預約</button>
+            <button class="pill" id="res2" disabled>2. 選擇取書館</button>
+            <button class="pill" id="res3" disabled>3. 確認送出</button>
+          </div>
+          <div id="reserveDone" style="display:none; color:var(--ok); margin-top:6px;">✅ 預約完成！現在可以解開保險箱了。</div>
+        </div>
+
+        <!-- 第 3 關：真假情報辨識 -->
+        <div id="factBox" class="feedback" style="display:none;">
+          <div style="font-weight:600; color:var(--gold-soft); margin-bottom:6px;">🕵️ 識破假情報：請選出可信的館藏證據</div>
+          <div id="factBtns" style="display:flex; flex-direction:column; gap:8px;"></div>
+          <div id="factMsg" style="margin-top:6px; font-size:0.86rem;"></div>
+        </div>
+
+        <!-- 5 格轉盤 -->
+        <div class="dial-grid" id="dialGrid"></div>
+
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+          <button class="btn-ghost" id="resetDialsBtn">↺ 歸零</button>
+          <button class="btn-gold" id="unlockBtn">🔓 開鎖！</button>
+        </div>
+
+        <div id="feedbackBox" class="feedback" style="display:none;"></div>
+        <div class="bookmark-bar" id="bookmarkBar"></div>
+      </div>
+    </section>
+
+    <!-- 第 4 關：Z 字型排架 -->
+    <section id="shelfScreen" class="screen">
+      <div class="card" style="text-align:center;">
+        <h2 style="margin:0; color:var(--gold-soft);">📚 核心書庫：排架歸位封印</h2>
+        <p style="color:var(--muted); margin:8px 0 0;">
+          依中圖法分類號由小到大排序（小數逐位比較）。點選兩本書即可互換位置！
+        </p>
+        <div class="shelf-row" id="shelfRow"></div>
+        <button class="btn-gold" id="checkShelfBtn">✅ 確認排架順序</button>
+        <div id="shelfFeedback" class="feedback" style="display:none; text-align:left;"></div>
+      </div>
+    </section>
+
+    <!-- 結算畫面 -->
+    <section id="victoryScreen" class="screen">
+      <div class="card" style="text-align:center;">
+        <div id="endTag" class="pill gold" style="display:inline-block; margin-bottom:8px;"></div>
+        <h2 id="endTitle" style="margin:6px 0; color:var(--gold-soft);"></h2>
+        <p id="endSummary" style="color:var(--muted);"></p>
+        <div id="diagBox" class="feedback" style="text-align:left;"></div>
+        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:18px;">
+          <button class="btn-gold" id="nextShiftBtn" style="display:none;">🌙 接續下一班（難度 +1）</button>
+          <button class="btn-gold" id="playAgainBtn">🔄 再玩一次</button>
+          <button class="btn-ghost" id="copyBtn">📋 複製成績與引用</button>
+        </div>
+        <div id="copyStatus" style="margin-top:8px; font-size:0.86rem; color:#6ee7b7;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 幕間過場 Modal -->
+  <div class="modal" id="chapterModal">
+    <div class="modal-box" style="text-align:center;">
+      <div id="ovAct" class="pill gold" style="display:inline-block; margin-bottom:8px;"></div>
+      <h2 id="ovTitle" style="margin:6px 0; color:var(--gold-soft);"></h2>
+      <p id="ovQuote" style="color:var(--muted); line-height:1.7; margin:12px 0 18px;"></p>
+      <button class="btn-gold" id="ovContinueBtn">進入關卡 →</button>
+    </div>
+  </div>
+
+  <!-- 翻開舊書 Modal -->
+  <div class="modal" id="bookModal">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; color:var(--gold-soft);">📖 檢視舊書證據</h3>
+        <button class="pill" data-close="bookModal">✕</button>
+      </div>
+      <div class="book-tabs">
+        <button class="pill book-tab active" data-tab="cover">封面</button>
+        <button class="pill book-tab" data-tab="toc">目次</button>
+        <button class="pill book-tab" data-tab="copyright">版權頁</button>
+        <button class="pill book-tab" data-tab="caption">圖說</button>
+      </div>
+      <div id="bookContent" class="feedback"></div>
+    </div>
+  </div>
+
+  <!-- 小抄 Modal -->
+  <div class="modal" id="cheatModal">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; color:var(--gold-soft);">📖 圖書館速查小抄</h3>
+        <button class="pill" data-close="cheatModal">✕</button>
+      </div>
+      <div class="feedback" style="margin-top:12px;">
+        <div><strong>特藏號：</strong>無＝一般書、R＝參考書（限館內）、J＝兒童書、P＝期刊</div>
+        <div style="margin-top:6px;"><strong>常見分類號：</strong>000 總類｜300 自然科學（370 植物、380 動物）｜500 社會科學｜780 傳記／史地｜800 語言文學</div>
+        <div style="margin-top:6px;"><strong>冊次／複本：</strong>v.1 / v.2＝套書冊次｜c.1 / c.2＝同本書複本</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 暫停 Modal -->
+  <div class="modal" id="pauseModal">
+    <div class="modal-box" style="text-align:center;">
+      <h3 style="margin:0 0 10px; color:var(--gold-soft);">⏸ 遊戲暫停中</h3>
+      <p style="color:var(--muted); margin:0 0 16px;">倒數計時已暫停，準備好再繼續解密。</p>
+      <button class="btn-gold" id="resumeBtn">▶ 繼續解密</button>
+    </div>
+  </div>
+
+  <!-- 通用彩蛋說明彈窗 -->
+  <div class="modal" id="infoModal">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; color:var(--gold-soft);" id="infoTitle">說明</h3>
+        <button class="pill" data-close="infoModal">✕</button>
+      </div>
+      <div id="infoBody" class="feedback" style="margin-top:12px;"></div>
+    </div>
+  </div>
+
+  <!-- 自訂書目案件庫彈窗 -->
+  <div class="modal" id="customModal">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; color:var(--gold-soft);">➕ 自訂書目案件庫</h3>
+        <button class="pill" data-close="customModal">✕</button>
+      </div>
+      <p style="font-size:0.86rem; color:var(--muted); margin:8px 0 12px;">新增的書目會存入本機，並自動加入隨機抽題池中！</p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <input id="custTitle" type="text" placeholder="關卡標題（例：第 X 關：植物觀察日記）" style="padding:8px 10px; border-radius:8px; border:1px solid #64748b; background:#070b14; color:#fff;" />
+        <textarea id="custClue" rows="2" placeholder="線索描述（例：兒童書，自然科學 300 類，作者號 4621，單冊，複本 c.1）" style="padding:8px 10px; border-radius:8px; border:1px solid #64748b; background:#070b14; color:#fff; font-family:inherit;"></textarea>
+        <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:6px;">
+          <select id="custP" style="padding:6px; border-radius:6px; background:#070b14; color:#fff; border:1px solid #64748b;"><option value="0">無</option><option value="1">R</option><option value="2">J</option><option value="3">P</option></select>
+          <select id="custC" style="padding:6px; border-radius:6px; background:#070b14; color:#fff; border:1px solid #64748b;"><option value="0">000</option><option value="1">300</option><option value="2">500</option><option value="3">780</option><option value="4">800</option></select>
+          <select id="custA" style="padding:6px; border-radius:6px; background:#070b14; color:#fff; border:1px solid #64748b;"><option value="0">4621</option><option value="1">5761</option><option value="2">6064</option><option value="3">8654</option></select>
+          <select id="custV" style="padding:6px; border-radius:6px; background:#070b14; color:#fff; border:1px solid #64748b;"><option value="0">無</option><option value="1">v.1</option><option value="2">v.2</option><option value="3">v.3</option></select>
+          <select id="custCp" style="padding:6px; border-radius:6px; background:#070b14; color:#fff; border:1px solid #64748b;"><option value="0">c.1</option><option value="1">c.2</option><option value="2">c.3</option></select>
+        </div>
+        <button class="btn-gold" id="custAddBtn" style="margin-top:6px;">💾 加入隨機題庫池</button>
+        <div id="custMsg" style="font-size:0.84rem; color:#6ee7b7;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    // 柔和音效引擎（統一 MasterGain 避免炸耳）
+    const AudioEngine = {
+      ctx: null,
+      master: null,
+      bgmGain: null,
+      muted: false,
+      bgmStarted: false,
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          this.master = this.ctx.createGain();
+          this.master.gain.setValueAtTime(this.muted ? 0 : 0.14, this.ctx.currentTime);
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = "lowpass";
+          lp.frequency.setValueAtTime(1400, this.ctx.currentTime);
+          this.master.connect(lp);
+          lp.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === "suspended") this.ctx.resume();
+      },
+      setMuted(m) {
+        this.muted = m;
+        if (this.master && this.ctx) {
+          this.master.gain.setTargetAtTime(m ? 0 : 0.14, this.ctx.currentTime, 0.05);
+        }
+      },
+      startBGM() {
+        if (this.bgmStarted || !this.ctx || !this.master) return;
+        this.bgmStarted = true;
+        this.bgmGain = this.ctx.createGain();
+        this.bgmGain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+        this.bgmGain.connect(this.master);
+        [146.83, 220.0, 261.63].forEach((freq) => {
+          const osc = this.ctx.createOscillator();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+          osc.connect(this.bgmGain);
+          osc.start();
+        });
+      },
+      tone(freq, dur = 0.08, type = "sine", vol = 0.35) {
+        if (this.muted || !this.ctx || !this.master) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(vol, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(g);
+        g.connect(this.master);
+        osc.start(t);
+        osc.stop(t + dur + 0.02);
+      },
+      tick() { this.tone(420, 0.05, "triangle", 0.25); },
+      error() { this.tone(180, 0.18, "sawtooth", 0.22); },
+      unlock() {
+        this.tone(523.25, 0.18, "sine", 0.28);
+        setTimeout(() => this.tone(659.25, 0.22, "sine", 0.25), 90);
+      }
+    };
+
+    const DIAL_LABELS = ["特藏號", "分類號", "作者號", "冊次號", "複本號"];
+    const DIAL_OPTIONS = {
+      pre: ["無", "R", "J", "P"],
+      cls: ["000 總類", "300 自然科學", "500 社會科學", "780 傳記/史地", "800 語言文學"],
+      auth: ["4621", "5761", "6064", "8654"],
+      vol: ["無", "v.1", "v.2", "v.3"],
+      cpy: ["c.1", "c.2", "c.3"]
+    };
+    const DIAL_KEYS = ["pre", "cls", "auth", "vol", "cpy"];
+
+    const STAGES_POOL = [
+      {
+        id: "bird_manual",
+        zone: "主題書展區",
+        beat: "第一幕 · 閉館前 10 分鐘",
+        ovAct: "第 1 班",
+        ovTitle: "午夜鐘聲與遺失的書標",
+        ovQuote: "「如果天亮前找不回這三道鎖的正確索書號，整座圖書館的書都會陷入混亂……」——老館長留",
+        title: "館內留存的生態圖鑑",
+        clue: "桌上留著一張泛黃便條：『這本鳥類觀察手冊限館內查閱，不可外借；作者號尾碼為 4621，單冊無分集，首本館藏。』",
+        predictQ: "直覺預測：這本鳥類觀察手冊應該屬於哪一類？",
+        predictOpts: ["300 自然科學", "780 傳記/史地", "800 語言文學"],
+        predictAns: 0,
+        bookmark: "🔖 藍鵲書籤（R 300）",
+        needReserve: false,
+        needFactCheck: false,
+        answer: [1, 1, 0, 0, 0],
+        book: {
+          cover: "《台灣野鳥觀察手冊》— 參考專區標示 R",
+          toc: "第 1 章 留鳥辨識｜第 2 章 候鳥路線（自然科學 300）",
+          copyright: "作者號：4621｜單冊出版｜複本：c.1",
+          caption: "圖說：台灣藍鵲棲息於中低海拔林緣。"
+        }
+      },
+      {
+        id: "monet_kids",
+        zone: "數位閱讀區",
+        beat: "第二幕 · 預約搶救",
+        ovAct: "第 2 關",
+        ovTitle: "借閱中的關鍵證據",
+        ovQuote: "「糟糕！目標書被借走了，幸好我們還能用線上預約把它攔下來……」",
+        title: "借閱中的兒童套書",
+        clue: "館藏系統顯示『借閱中』，先完成預約三步驟。線索指出這是給小朋友看的藝術人物套書第 2 冊，作者號 5761，館內第 2 本複本。",
+        predictQ: "直覺預測：給小朋友看的套書，特藏號通常是哪一個？",
+        predictOpts: ["R 參考書", "J 兒童書", "無特藏號"],
+        predictAns: 1,
+        bookmark: "🔖 睡蓮書籤（J 780 v.2）",
+        needReserve: true,
+        needFactCheck: false,
+        answer: [2, 3, 1, 2, 1],
+        book: {
+          cover: "《印象派小畫家》兒童套書 — 特藏 J",
+          toc: "第 2 冊：莫內與睡蓮池（傳記／史地 780）",
+          copyright: "作者號：5761｜冊次：v.2｜複本：c.2",
+          caption: "圖說：光影變化讓同一片池塘呈現不同色彩。"
+        }
+      },
+      {
+        id: "night_bookshop",
+        zone: "視聽資料區",
+        beat: "第三幕 · 識破假情報",
+        ovAct: "第 3 關",
+        ovTitle: "搗蛋書靈的最後陷阱",
+        ovQuote: "「哼哼，我在桌面上混進了一張假便條！你有火眼金睛能識破嗎？」",
+        title: "文學經典原著",
+        clue: "書架角落放著一般外借小說，沒有特藏符號；作者號 6064，第 1 冊，館內第 1 本複本。",
+        predictQ: "直覺預測：這本小說原著會歸在哪一大類？",
+        predictOpts: ["300 自然科學", "500 社會科學", "800 語言文學"],
+        predictAns: 2,
+        bookmark: "🔖 鐘聲書籤（800 v.1）",
+        needReserve: false,
+        needFactCheck: true,
+        factItems: [
+          { text: "傳聞便條（無日期、無署名）：『聽說這本書應該算自然科學類，直接轉 300 吧！』", isReal: false },
+          { text: "館藏目錄核對（含版權頁與 ISBN）：『原著屬語言文學類，作者號 6064。』", isReal: true }
+        ],
+        answer: [0, 4, 2, 1, 0],
+        book: {
+          cover: "《深夜書屋物語》— 一般外借書",
+          toc: "第一部：閉館後的鐘聲（語言文學 800）",
+          copyright: "作者號：6064｜冊次：v.1｜複本：c.1",
+          caption: "圖說：木架上的書標依序排列。"
+        }
+      },
+      {
+        id: "campus_plant",
+        zone: "校園生態角",
+        beat: "延伸案件 · 植物踏查",
+        ovAct: "新案件",
+        ovTitle: "老公公樹的祕密檔案",
+        ovQuote: "「你在校園踏查拍下的榕樹氣根，答案就藏在植物圖鑑裡！」",
+        title: "台灣原生植物圖鑑",
+        clue: "這本專給兒童翻閱的自然圖鑑收錄了榕樹與鬼針草，屬於套書第 3 冊，作者號 8654，館內第 1 本複本。",
+        predictQ: "直覺預測：台灣原生植物圖鑑屬於哪一大類？",
+        predictOpts: ["000 總類", "300 自然科學", "500 社會科學"],
+        predictAns: 1,
+        bookmark: "🔖 榕樹書籤（J 300 v.3）",
+        needReserve: false,
+        needFactCheck: false,
+        answer: [2, 1, 3, 3, 0],
+        book: {
+          cover: "《台灣原生植物圖鑑》— 兒童區 J",
+          toc: "第 3 冊：校園常見植物與榕樹氣根（自然科學 300）",
+          copyright: "作者號：8654｜冊次：v.3｜複本：c.1",
+          caption: "圖說：榕樹長長的鬚鬚稱為氣生根。"
+        }
+      },
+      {
+        id: "social_edu",
+        zone: "教育專區",
+        beat: "延伸案件 · 參考書查核",
+        ovAct: "新案件",
+        ovTitle: "教育史的分類密碼",
+        ovQuote: "「教育類屬於社會科學大家族，翻開舊書確認是不是限館內閱讀吧！」",
+        title: "臺灣教育史辭典",
+        clue: "厚重的參考工具書（限館內查閱），探討教育制度與發展，作者號 6064，單冊無分集，館內第 2 本複本。",
+        predictQ: "直覺預測：教育制度與辭典屬於哪一大類？",
+        predictOpts: ["300 自然科學", "500 社會科學", "800 語言文學"],
+        predictAns: 1,
+        bookmark: "🔖 校鐘書籤（R 500）",
+        needReserve: false,
+        needFactCheck: false,
+        answer: [1, 2, 2, 0, 1],
+        book: {
+          cover: "《臺灣教育史辭典》— 參考專區 R",
+          toc: "導論：臺灣教育發展史（社會科學 500）",
+          copyright: "作者號：6064｜單冊出版｜複本：c.2",
+          caption: "圖說：參考工具書通常限館內使用。"
+        }
+      }
+    ];
+
+    const SHELF_POOL = [
+      { id: "s1", title: "世界史話", call: "780.2 / 4621", sortKey: "780.200_4621" },
+      { id: "s2", title: "近代探險錄", call: "780.25 / 4621", sortKey: "780.250_4621" },
+      { id: "s3", title: "當代人物誌", call: "780.3 / 5761", sortKey: "780.300_5761" },
+      { id: "s4", title: "植物觀察記", call: "370.1 / 4621", sortKey: "370.100_4621" },
+      { id: "s5", title: "鳥類羽色錄", call: "380.4 / 8654", sortKey: "380.400_8654" },
+      { id: "s6", title: "教育小百科", call: "520.92 / 6064", sortKey: "520.920_6064" }
+    ];
+
+    function shuffleArr(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function getCustomStages() {
+      try { return JSON.parse(localStorage.getItem("lib_custom_stages_v1") || "[]"); } catch { return []; }
+    }
+
+    function drawDeck(count = 3) {
+      const all = [...STAGES_POOL, ...getCustomStages()];
+      let seen = [];
+      try { seen = JSON.parse(localStorage.getItem("lib_seen_ids_v1") || "[]"); } catch {}
+      let candidates = all.filter((s) => !seen.includes(s.id));
+      if (candidates.length < count) {
+        candidates = [...all];
+        seen = [];
+      }
+      const picked = shuffleArr(candidates).slice(0, count);
+      const nextSeen = Array.from(new Set([...seen, ...picked.map((p) => p.id)]));
+      try { localStorage.setItem("lib_seen_ids_v1", JSON.stringify(nextSeen)); } catch {}
+      return picked;
+    }
+
+    let STAGES = [];
+    const state = {
+      mode: "apprentice",
+      shift: 1,
+      stageIdx: 0,
+      dials: [0, 0, 0, 0, 0],
+      activeDial: 0,
+      totalTime: 300,
+      timeLeft: 300,
+      timerId: null,
+      errors: 0,
+      fieldErrors: [0, 0, 0, 0, 0],
+      usedCheat: false,
+      paused: false,
+      reserveDone: false,
+      factDone: false,
+      bookmarks: [],
+      shelf: [],
+      selectedShelf: null,
+      ovCallback: null
+    };
+
+    function showScreen(id) {
+      document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
+      $(id).classList.add("active");
+    }
+    function openModal(id) { $(id).classList.add("open"); }
+    function closeModal(id) { $(id).classList.remove("open"); }
+
+    document.querySelectorAll("[data-close]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.close));
+    });
+
+    function showChapterOverlay(act, title, quote, cb) {
+      $("ovAct").textContent = act;
+      $("ovTitle").textContent = title;
+      $("ovQuote").textContent = quote;
+      state.ovCallback = cb;
+      openModal("chapterModal");
+    }
+    $("ovContinueBtn").addEventListener("click", () => {
+      closeModal("chapterModal");
+      if (state.ovCallback) state.ovCallback();
+    });
+
+    function renderTimer() {
+      const m = String(Math.floor(Math.max(0, state.timeLeft) / 60)).padStart(2, "0");
+      const s = String(Math.max(0, state.timeLeft) % 60).padStart(2, "0");
+      $("hudTimer").textContent = `⏱ ${m}:${s}`;
+    }
+
+    function renderBookmarks() {
+      $("bookmarkBar").innerHTML = state.bookmarks.map((b) => `<span class="bm-chip">${b}</span>`).join("");
+    }
+
+    function renderDials() {
+      const grid = $("dialGrid");
+      grid.innerHTML = "";
+      DIAL_KEYS.forEach((key, idx) => {
+        const box = document.createElement("div");
+        box.className = "dial-box" + (state.activeDial === idx ? " active" : "");
+        const opts = DIAL_OPTIONS[key];
+        box.innerHTML = `
+          <div class="dial-label">${DIAL_LABELS[idx]}</div>
+          <button class="dial-btn" data-dir="1" data-idx="${idx}">▲</button>
+          <div class="dial-val">${opts[state.dials[idx]]}</div>
+          <button class="dial-btn" data-dir="-1" data-idx="${idx}">▼</button>
+        `;
+        box.addEventListener("click", () => { state.activeDial = idx; renderDials(); });
+        box.querySelectorAll(".dial-btn").forEach((b) => {
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            stepDial(Number(b.dataset.idx), Number(b.dataset.dir));
+          });
+        });
+        grid.appendChild(box);
+      });
+    }
+
+    function stepDial(idx, dir) {
+      const len = DIAL_OPTIONS[DIAL_KEYS[idx]].length;
+      state.dials[idx] = (state.dials[idx] + dir + len) % len;
+      state.activeDial = idx;
+      AudioEngine.tick();
+      renderDials();
+    }
+
+    function startGame(mode, shift = 1) {
+      clearInterval(state.timerId);
+      AudioEngine.init();
+      AudioEngine.startBGM();
+      state.mode = mode;
+      state.shift = shift;
+      const baseTime = mode === "director" ? 180 : 300;
+      state.totalTime = Math.max(90, baseTime - (shift - 1) * 25);
+      state.timeLeft = state.totalTime;
+      state.stageIdx = 0;
+      state.errors = 0;
+      state.usedCheat = false;
+      state.paused = false;
+      state.fieldErrors = [0, 0, 0, 0, 0];
+      if (shift === 1) state.bookmarks = [];
+      STAGES = drawDeck(3);
+      renderBookmarks();
+
+      $("cheatBtn").disabled = mode === "director";
+      $("cheatBtn").textContent = mode === "director" ? "🔒 小抄鎖定" : "📖 小抄";
+      $("cheatBtn").title = mode === "director" ? "館長模式不可查閱小抄" : "開啟速查小抄";
+
+      loadStage(0);
+      renderTimer();
+      state.timerId = setInterval(() => {
+        if (state.paused) return;
+        state.timeLeft--;
+        renderTimer();
+        if (state.timeLeft <= 0) {
+          clearInterval(state.timerId);
+          finishGame(false);
+        }
+      }, 1000);
+    }
+
+    function loadStage(idx) {
+      if (idx >= STAGES.length) {
+        showChapterOverlay(
+          `第 ${state.shift} 班 · 最終幕`,
+          "核心書庫：Z 字型排架封印",
+          "「三道保險箱打開後，書架後方滑出了幾本散落的書。照正確小數點順序排好，天就亮了！」",
+          () => {
+            $("hudStage").textContent = `班次 ${state.shift} · 排架`;
+            const shelfCount = state.shift >= 3 ? 4 : 3;
+            const picked = shuffleArr(SHELF_POOL).slice(0, shelfCount);
+            const sorted = [...picked].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+            picked.forEach((b) => { b.order = sorted.findIndex((x) => x.id === b.id) + 1; });
+            state.shelf = picked;
+            state.selectedShelf = null;
+            $("shelfFeedback").style.display = "none";
+            renderShelf();
+            showScreen("shelfScreen");
+          }
+        );
+        return;
+      }
+
+      const st = STAGES[idx];
+      showChapterOverlay(st.ovAct, st.ovTitle, st.ovQuote, () => {
+        showScreen("gameScreen");
+        $("hudStage").textContent = `班次 ${state.shift} · ${idx + 1}/4`;
+        $("zoneLabel").textContent = `📍 ${st.zone}`;
+        $("stageTitle").textContent = st.title;
+        $("stageClue").textContent = st.clue;
+        $("feedbackBox").style.display = "none";
+
+        state.dials = [0, 0, 0, 0, 0];
+        state.activeDial = 0;
+        renderDials();
+
+        // 直覺預測
+        $("predictQ").textContent = st.predictQ;
+        $("predictMsg").textContent = "";
+        const pOpts = $("predictOpts");
+        pOpts.innerHTML = "";
+        st.predictOpts.forEach((opt, i) => {
+          const btn = document.createElement("button");
+          btn.className = "pill";
+          btn.textContent = opt;
+          btn.addEventListener("click", () => {
+            AudioEngine.tick();
+            if (i === st.predictAns) {
+              $("predictMsg").style.color = "#6ee7b7";
+              $("predictMsg").textContent = "✨ 猜對了！接著對照舊書細節並調整轉盤吧。";
+            } else {
+              $("predictMsg").style.color = "#fde68a";
+              $("predictMsg").textContent = "💡 沒關係，翻開舊書檢視線索後就能修正！";
+            }
+          });
+          pOpts.appendChild(btn);
+        });
+
+        // 預約三步驟重置
+        state.reserveDone = !st.needReserve;
+        $("reserveBox").style.display = st.needReserve ? "block" : "none";
+        if (st.needReserve) {
+          $("reserveSteps").style.display = "flex";
+          $("reserveDone").style.display = "none";
+          $("res1").disabled = false;
+          $("res2").disabled = true;
+          $("res3").disabled = true;
+        }
+
+        // 真假情報重置
+        state.factDone = !st.needFactCheck;
+        $("factBox").style.display = st.needFactCheck ? "block" : "none";
+        $("factMsg").textContent = "";
+        if (st.needFactCheck) {
+          const fBtns = $("factBtns");
+          fBtns.innerHTML = "";
+          (st.factItems || []).forEach((item) => {
+            const b = document.createElement("button");
+            b.className = "btn-ghost";
+            b.style.textAlign = "left";
+            b.textContent = item.text;
+            b.addEventListener("click", () => {
+              if (item.isReal) {
+                state.factDone = true;
+                AudioEngine.unlock();
+                $("factMsg").style.color = "#6ee7b7";
+                $("factMsg").textContent = "✅ 火眼金睛！已識破假情報。";
+              } else {
+                state.errors++;
+                AudioEngine.error();
+                $("factMsg").style.color = "#fda4af";
+                $("factMsg").textContent = "⚠️ 這是無來源的傳聞，請比對館藏目錄核對紀錄！";
+              }
+            });
+            fBtns.appendChild(b);
+          });
+        }
+      });
+    }
+
+    // 預約步驟互動
+    $("res1").addEventListener("click", () => { $("res1").disabled = true; $("res2").disabled = false; AudioEngine.tick(); });
+    $("res2").addEventListener("click", () => { $("res2").disabled = true; $("res3").disabled = false; AudioEngine.tick(); });
+    $("res3").addEventListener("click", () => {
+      $("reserveSteps").style.display = "none";
+      $("reserveDone").style.display = "block";
+      state.reserveDone = true;
+      AudioEngine.unlock();
+    });
+
+    // 舊書檢視
+    $("openBookBtn").addEventListener("click", () => {
+      const st = STAGES[state.stageIdx];
+      document.querySelectorAll(".book-tab").forEach((t) => t.classList.remove("active"));
+      document.querySelector('.book-tab[data-tab="cover"]').classList.add("active");
+      $("bookContent").textContent = st.book.cover;
+      openModal("bookModal");
+      AudioEngine.tick();
+    });
+    document.querySelectorAll(".book-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const st = STAGES[state.stageIdx];
+        document.querySelectorAll(".book-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        $("bookContent").textContent = st.book[tab.dataset.tab] || "";
+        AudioEngine.tick();
+      });
+    });
+
+    $("cheatBtn").addEventListener("click", () => {
+      if (state.mode === "director") return;
+      state.usedCheat = true;
+      openModal("cheatModal");
+      AudioEngine.tick();
+    });
+
+    $("resetDialsBtn").addEventListener("click", () => {
+      state.dials = [0, 0, 0, 0, 0];
+      renderDials();
+      AudioEngine.tick();
+    });
+
+    $("unlockBtn").addEventListener("click", () => {
+      const st = STAGES[state.stageIdx];
+      const fb = $("feedbackBox");
+      fb.style.display = "block";
+      if (!state.reserveDone) {
+        fb.className = "feedback err";
+        fb.textContent = "請先完成上方的「線上預約三步驟」！";
+        AudioEngine.error();
+        return;
+      }
+      if (!state.factDone) {
+        fb.className = "feedback err";
+        fb.textContent = "請先選出可信的館藏證據，識破假情報！";
+        AudioEngine.error();
+        return;
+      }
+      const wrong = [];
+      state.dials.forEach((v, i) => {
+        if (v !== st.answer[i]) {
+          wrong.push(DIAL_LABELS[i]);
+          state.fieldErrors[i]++;
+        }
+      });
+      if (wrong.length === 0) {
+        AudioEngine.unlock();
+        fb.className = "feedback ok";
+        fb.textContent = `🔓 解鎖成功！獲得 ${st.bookmark}`;
+        if (st.bookmark) state.bookmarks.push(st.bookmark);
+        renderBookmarks();
+        setTimeout(() => { state.stageIdx++; loadStage(state.stageIdx); }, 650);
+      } else {
+        state.errors++;
+        AudioEngine.error();
+        $("safePanel").classList.remove("alarm-flash");
+        void $("safePanel").offsetWidth;
+        $("safePanel").classList.add("alarm-flash");
+        fb.className = "feedback err";
+        fb.textContent = `❌ 密碼不正確，請再檢查：${wrong.join("、")}`;
+      }
+    });
+
+    function renderShelf() {
+      const row = $("shelfRow");
+      row.innerHTML = "";
+      state.shelf.forEach((b, idx) => {
+        const div = document.createElement("div");
+        div.className = "shelf-book" + (state.selectedShelf === idx ? " selected" : "");
+        div.innerHTML = `<div style="font-weight:700; font-size:0.92rem;">${b.title}</div><div class="call-tag">${b.call}</div>`;
+        div.addEventListener("click", () => {
+          AudioEngine.tick();
+          if (state.selectedShelf === null) {
+            state.selectedShelf = idx;
+          } else {
+            const tmp = state.shelf[state.selectedShelf];
+            state.shelf[state.selectedShelf] = state.shelf[idx];
+            state.shelf[idx] = tmp;
+            state.selectedShelf = null;
+          }
+          renderShelf();
+        });
+        row.appendChild(div);
+      });
+    }
+
+    $("checkShelfBtn").addEventListener("click", () => {
+      const ok = state.shelf.every((b, i) => b.order === i + 1);
+      const fb = $("shelfFeedback");
+      fb.style.display = "block";
+      if (ok) {
+        AudioEngine.unlock();
+        clearInterval(state.timerId);
+        finishGame(true);
+      } else {
+        state.errors++;
+        AudioEngine.error();
+        fb.className = "feedback err";
+        fb.textContent = "順序還沒對喔！記得小數點要逐位比較（例如 780.2 在 780.25 前面）。";
+      }
+    });
+
+    function finishGame(won) {
+      showScreen("victoryScreen");
+      const spent = state.totalTime - Math.max(0, state.timeLeft);
+      $("endTag").textContent = won ? `🌅 第 ${state.shift} 班完成 · 逃脫成功` : `🚨 第 ${state.shift} 班巡邏超時`;
+      $("endTitle").textContent = won ? `恭喜完成深夜第 ${state.shift} 班！` : "差一點就解開了，再試一次！";
+      $("nextShiftBtn").style.display = won ? "inline-block" : "none";
+      $("endSummary").textContent = `模式：${state.mode === "director" ? "館長模式" : "學徒模式"}｜班次：${state.shift}｜耗時：${spent} 秒｜失誤：${state.errors} 次`;
+
+      let maxIdx = 0;
+      state.fieldErrors.forEach((v, i) => { if (v > state.fieldErrors[maxIdx]) maxIdx = i; });
+      const diag = state.fieldErrors[maxIdx] > 0
+        ? `最常卡關欄位：「${DIAL_LABELS[maxIdx]}」（共 ${state.fieldErrors[maxIdx]} 次），下次可以先檢查書背與版權頁喔！`
+        : "太厲害了！本班所有索書號欄位一次精準鎖定。";
+      $("diagBox").textContent = `📊 本局學習診斷：${diag}`;
+    }
+
+    $("copyBtn").addEventListener("click", () => {
+      const txt = `${$("endTag").textContent}\n${$("endSummary").textContent}\n${$("diagBox").textContent}\n查詢時間：${new Date().toLocaleString("zh-TW")}`;
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); $("copyStatus").textContent = "✅ 已複製到剪貼簿！"; } catch { $("copyStatus").textContent = "請手動複製上方文字。"; }
+      document.body.removeChild(ta);
+    });
+
+    // 工具列控制
+    $("pauseBtn").addEventListener("click", () => {
+      if (!$("gameScreen").classList.contains("active") && !$("shelfScreen").classList.contains("active")) return;
+      state.paused = true;
+      openModal("pauseModal");
+    });
+    $("resumeBtn").addEventListener("click", () => {
+      state.paused = false;
+      closeModal("pauseModal");
+    });
+    $("homeBtn").addEventListener("click", () => {
+      clearInterval(state.timerId);
+      state.paused = false;
+      $("hudStage").textContent = "首頁";
+      showScreen("homeScreen");
+    });
+    $("torchBtn").addEventListener("click", () => {
+      const on = document.body.classList.toggle("torch-on");
+      $("torchBtn").textContent = on ? "🔦 手電筒：開" : "🔦 手電筒：關";
+    });
+    $("soundBtn").addEventListener("click", () => {
+      AudioEngine.init();
+      AudioEngine.setMuted(!AudioEngine.muted);
+      $("soundBtn").textContent = AudioEngine.muted ? "🔇 音效：關" : "🔊 音效：開";
+    });
+
+    // 彩蛋與自訂題庫
+    $("openCopierBtn").addEventListener("click", () => {
+      $("infoTitle").textContent = "🖨 影印機彩蛋（合理使用）";
+      $("infoBody").innerHTML = "依 <strong>著作權法第 51 條</strong>，供個人或家庭為非營利之目的，在合理範圍內，得利用圖書館設備重製已公開發表之著作；切記不可整本影印或擅自上傳網路喔！";
+      openModal("infoModal");
+    });
+    $("openCcBtn").addEventListener("click", () => {
+      $("infoTitle").textContent = "⚖ 創用 CC 授權說明";
+      $("infoBody").innerHTML = "使用網路圖片或資料時，應留意授權標示（姓名標示 BY、非商業性 NC、禁止改作 ND、相同方式分享 SA），並註明作者、網站名稱與查詢日期。";
+      openModal("infoModal");
+    });
+    $("openInfoBtn").addEventListener("click", () => {
+      $("infoTitle").textContent = "ℹ 關於《深夜圖書館：索書號保險箱》v6.0";
+      $("infoBody").innerHTML = "整合無盡輪班（Shift 1, 2, 3…）、不重複隨機抽題池、動態排架順序生成與本機自訂書目案件庫，讓你每次開局都能持續挑戰！";
+      openModal("infoModal");
+    });
+
+    $("startApprentice").addEventListener("click", () => startGame("apprentice", 1));
+    $("startDirector").addEventListener("click", () => startGame("director", 1));
+    $("playAgainBtn").addEventListener("click", () => startGame(state.mode, 1));
+    $("nextShiftBtn").addEventListener("click", () => startGame(state.mode, state.shift + 1));
+
+    $("openCustomBtn").addEventListener("click", () => {
+      $("custMsg").textContent = "";
+      openModal("customModal");
+    });
+    $("custAddBtn").addEventListener("click", () => {
+      const title = $("custTitle").value.trim();
+      const clue = $("custClue").value.trim();
+      if (!title || !clue) {
+        $("custMsg").style.color = "#fca5a5";
+        $("custMsg").textContent = "請填寫關卡標題與線索描述。";
+        return;
+      }
+      const item = {
+        id: "cust_" + Date.now(),
+        zone: "自訂書庫",
+        beat: "自訂案件",
+        ovAct: "自訂關卡",
+        ovTitle: title,
+        ovQuote: "「這是你親手加入深夜圖書館的新案件！」",
+        title,
+        clue,
+        predictQ: "直覺預測：這本書屬於哪一大類？",
+        predictOpts: ["300 自然科學", "500 社會科學", "800 語言文學"],
+        predictAns: 0,
+        bookmark: `🔖 ${title.slice(0, 6)}`,
+        needReserve: false,
+        needFactCheck: false,
+        answer: [
+          Number($("custP").value),
+          Number($("custC").value),
+          Number($("custA").value),
+          Number($("custV").value),
+          Number($("custCp").value)
+        ],
+        book: {
+          cover: title,
+          toc: clue,
+          copyright: "自訂題庫項目",
+          caption: "圖說：由使用者自訂新增。"
+        }
+      };
+      const list = getCustomStages();
+      list.push(item);
+      try { localStorage.setItem("lib_custom_stages_v1", JSON.stringify(list)); } catch (_) {}
+      $("custMsg").style.color = "#6ee7b7";
+      $("custMsg").textContent = `✅ 已加入「${title}」！下次開局會自動抽籤出現。`;
+      $("custTitle").value = "";
+      $("custClue").value = "";
+    });
+
+    // 手電筒平滑追蹤（滑鼠＋觸控）
+    let tx = window.innerWidth * 0.5, ty = window.innerHeight * 0.45, cx = tx, cy = ty;
+    const setTarget = (x, y) => { tx = x; ty = y; };
+    window.addEventListener("mousemove", (e) => setTarget(e.clientX, e.clientY));
+    window.addEventListener("touchmove", (e) => {
+      if (e.touches && e.touches[0]) setTarget(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    (function loop() {
+      cx += (tx - cx) * 0.16;
+      cy += (ty - cy) * 0.16;
+      document.documentElement.style.setProperty("--tx", `${cx}px`);
+      document.documentElement.style.setProperty("--ty", `${cy}px`);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
